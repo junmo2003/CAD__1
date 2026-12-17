@@ -81,6 +81,16 @@ if (-not $SkipBuild) {
 
 $Bin = Join-Path $TargetDir "$Target\release"
 
+# Build the standalone Python file-I/O worker. The helper is a separate process and is shipped
+# beside cadcraft.exe, so end-user PCs do not need Python installed.
+$Python = Get-Command py -ErrorAction SilentlyContinue
+if (-not $Python) { throw 'Python Launcher (py.exe) is required on the build runner to package cadcraft-fileio.exe' }
+Invoke-Native 'install PyInstaller' { py -3 -m pip install --disable-pip-version-check --upgrade pyinstaller }
+Invoke-Native 'build Python file-I/O helper' {
+  py -3 -m PyInstaller --onefile --clean --noconfirm --console --name cadcraft-fileio --distpath $Bin --workpath (Join-Path $TargetDir 'pyinstaller-work') --specpath (Join-Path $TargetDir 'pyinstaller-spec') (Join-Path $PSScriptRoot 'cadcraft_file_io.py')
+}
+if (-not (Test-Path -LiteralPath (Join-Path $Bin 'cadcraft-fileio.exe'))) { throw 'PyInstaller did not produce cadcraft-fileio.exe' }
+
 # Check both binaries' PE headers before packaging. Machine (COFF header) must match -Arch, so an
 # x64 build can never ship labelled arm64. Subsystem (optional header): 2 = Windows GUI, 3 = console.
 # The app must be GUI (no console window opens with it); the CLI must stay console so its output
@@ -105,7 +115,7 @@ Remove-Item -Recurse -Force $Stage -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $Stage | Out-Null
 Copy-Item (Join-Path $Bin 'cadcraft.exe'), (Join-Path $Bin 'cadcraft-cli.exe') $Stage
 
-& (Join-Path $PSScriptRoot 'sign.ps1') (Join-Path $Stage 'cadcraft.exe') (Join-Path $Stage 'cadcraft-cli.exe')
+& (Join-Path $PSScriptRoot 'sign.ps1') (Join-Path $Stage 'cadcraft.exe') (Join-Path $Stage 'cadcraft-cli.exe') (Join-Path $Stage 'cadcraft-fileio.exe')
 
 # ---- font notices for the MSI ------------------------------------------------------------------
 # The portable ZIP already carries these notices; stage the complete files before MSI creation too.

@@ -14,6 +14,9 @@
 #![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+#[cfg(windows)]
+mod python_file_io;
+
 #[cfg(any(target_os = "macos", test))]
 mod apple_events;
 #[cfg(test)]
@@ -180,6 +183,11 @@ impl eframe::App for App {
 
 /// File format hooks for the engine (it stays I/O-agnostic).
 pub fn install_io() {
+    #[cfg(windows)]
+    cadcraft_engine::cmd::file::set_path_io(cadcraft_engine::cmd::file::PathIoHooks {
+        read: python_file_io::read,
+        write: python_file_io::write,
+    });
     cadcraft_engine::cmd::file::set_io(cadcraft_engine::cmd::file::IoHooks {
         read: |b, name| cadcraft_io::read(b, name).map_err(|e| e.to_string()),
         write: |d, name| cadcraft_io::write(d, name).map_err(|e| e.to_string()),

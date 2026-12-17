@@ -3,7 +3,7 @@ param([Parameter(Mandatory=$true)][string] $FixtureRoot)
 function Assert([bool] $Value, [string] $Message) { if (-not $Value) { throw $Message } }
 $spec = Get-NightlyArchiveSpec '0.23.1-nightly.20261120.17.1.gabcdef012345' 'x64'
 Assert ($spec.Archive -eq 'cadcraft-0.23.1-nightly.20261120.17.1.gabcdef012345-windows-x86_64-nightly.zip') 'wrong nightly artifact name'
-Assert ($spec.Executables.Count -eq 1 -and $spec.Executables[0] -eq 'cadcraft.exe') 'nightly must not ship the unqualified CLI'
+Assert ($spec.Executables.Count -eq 2 -and 'cadcraft.exe' -in $spec.Executables -and 'cadcraft-fileio.exe' -in $spec.Executables) 'nightly must not ship the unqualified CLI'
 Assert ($spec.AppId -eq 'ai.storyteller.cadcraft.nightly-v1') 'nightly identity is not distinct'
 foreach ($arch in @('x86', 'arm64')) {
   $refused = $false

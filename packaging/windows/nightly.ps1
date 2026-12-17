@@ -17,7 +17,7 @@ function Get-NightlyArchiveSpec([string] $Version, [string] $Arch) {
   return @{
     Archive = "cadcraft-$Version-windows-x86_64-nightly.zip"
     UnsignedArchive = "cadcraft-$Version-windows-x86_64-nightly.unsigned.zip"
-    Executables = @('cadcraft.exe')
+    Executables = @('cadcraft.exe', 'cadcraft-fileio.exe')
     Channel = 'nightly-v1'
     AppId = 'ai.storyteller.cadcraft.nightly-v1'
   }
@@ -93,6 +93,13 @@ $Source = Get-NightlySourceState $Root
 try { Assert-NightlySource $Version $env:CADCRAFT_BUILD_SHA $env:CADCRAFT_BUILD_DATE $Source.Head $Source.Status }
 catch { throw "source changed during the build: $_" }
 $Exe = Join-Path $TargetDir "$Target\release\cadcraft.exe"
+$Python = Get-Command py -ErrorAction SilentlyContinue
+if (-not $Python) { throw 'Python Launcher (py.exe) is required on the build runner to package cadcraft-fileio.exe' }
+py -3 -m pip install --disable-pip-version-check --upgrade pyinstaller
+if ($LASTEXITCODE -ne 0) { throw 'PyInstaller installation failed' }
+$HelperDist = Join-Path $TargetDir 'python-fileio-dist'
+py -3 -m PyInstaller --onefile --clean --noconfirm --console --name cadcraft-fileio --distpath $HelperDist --workpath (Join-Path $TargetDir 'python-fileio-work') --specpath (Join-Path $TargetDir 'python-fileio-spec') (Join-Path $PSScriptRoot 'cadcraft_file_io.py')
+if ($LASTEXITCODE -ne 0) { throw 'Python file-I/O helper build failed' }
 $pe = [System.IO.File]::ReadAllBytes($Exe)
 if ($pe.Length -lt 64) { throw 'truncated nightly PE executable' }
 $offset = [BitConverter]::ToInt32($pe, 0x3C)
@@ -112,10 +119,11 @@ $Stage = Join-Path $TargetDir 'windows-package\nightly-v1-x86_64'
 if (Test-Path -LiteralPath $Stage) { Remove-Item -LiteralPath $Stage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $Stage | Out-Null
 Copy-Item -LiteralPath $Exe -Destination (Join-Path $Stage 'cadcraft.exe')
+Copy-Item -LiteralPath (Join-Path $HelperDist 'cadcraft-fileio.exe') -Destination (Join-Path $Stage 'cadcraft-fileio.exe')
 # Signing happens only in the separate trusted step, using sign.ps1 -Required.
 # The intermediate's filename cannot satisfy the feed-ready archive contract.
 Copy-NightlyNotices $Root $env:CRAFT_FONTS_DIR $Stage
-if ((Get-ChildItem -LiteralPath $Stage -Filter '*.exe').Count -ne 1 -or (Test-Path (Join-Path $Stage 'portable.txt'))) {
+if ((Get-ChildItem -LiteralPath $Stage -Filter '*.exe').Count -ne 2 -or (Test-Path (Join-Path $Stage 'portable.txt'))) {
   throw 'nightly stage contains an unexpected executable or portable fallback marker'
 }
 New-Item -ItemType Directory -Force -Path $Dist | Out-Null
@@ -125,7 +133,7 @@ Compress-Archive -Path (Join-Path $Stage '*') -DestinationPath $Zip
 $Archive = [System.IO.Compression.ZipFile]::OpenRead($Zip)
 try {
   $Names = @($Archive.Entries | ForEach-Object { $_.FullName })
-  if ('cadcraft.exe' -notin $Names -or 'cadcraft-cli.exe' -in $Names -or 'portable.txt' -in $Names) {
+  if ('cadcraft.exe' -notin $Names -or 'cadcraft-fileio.exe' -notin $Names -or 'cadcraft-cli.exe' -in $Names -or 'portable.txt' -in $Names) {
     throw 'nightly ZIP payload violates the GUI-only profile contract'
   }
 } finally { $Archive.Dispose() }

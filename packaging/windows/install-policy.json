@@ -12,7 +12,8 @@
   ],
   "payloads": [
     "cadcraft-cli.exe",
-    "cadcraft.exe"
+    "cadcraft.exe",
+    "cadcraft-fileio.exe"
   ],
   "registry": [
     [

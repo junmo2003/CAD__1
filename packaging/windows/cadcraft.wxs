@@ -73,6 +73,10 @@
         <File Id="CadcraftCliExe" Source="$(var.BinDir)\cadcraft-cli.exe" KeyPath="yes" />
       </Component>
 
+      <Component Id="CadcraftPythonFileIo">
+        <File Id="CadcraftPythonFileIoExe" Source="$(var.BinDir)\cadcraft-fileio.exe" KeyPath="yes" />
+      </Component>
+
       <!-- Optional desktop shortcut, removed on uninstall. A non-advertised shortcut needs a registry
            key path, and one in a profile folder (DesktopFolder, even though ALLUSERS=1 makes it the
            Public desktop) must be under HKCU (ICE38, ICE43, ICE57). -->

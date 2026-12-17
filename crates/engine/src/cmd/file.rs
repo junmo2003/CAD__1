@@ -34,6 +34,19 @@ const MAX_SCRIPT_BYTES: usize = 64 << 20;
 pub type PlotHook = fn(&Drawing, &cadcraft_doc::Space, &Value) -> std::result::Result<Vec<u8>, String>;
 
 /// File format hooks (installed by the app so the engine stays I/O-agnostic and wasm-safe).
+/// Optional host file-system bridge. Desktop hosts may delegate path-based reads and writes
+/// to another process while the engine continues to parse and serialize drawing bytes.
+pub struct PathIoHooks {
+    pub read: fn(&std::path::Path, usize) -> std::io::Result<Vec<u8>>,
+    pub write: fn(&std::path::Path, &[u8]) -> std::io::Result<()>,
+}
+
+static PATH_IO: OnceLock<PathIoHooks> = OnceLock::new();
+
+pub fn set_path_io(hooks: PathIoHooks) {
+    let _ = PATH_IO.set(hooks);
+}
+
 pub struct IoHooks {
     pub read: fn(&[u8], &str) -> std::result::Result<Drawing, String>,
     pub write: fn(&Drawing, &str) -> std::result::Result<Vec<u8>, String>,
@@ -534,9 +547,17 @@ fn read_file_in(path: &std::path::Path, given: Option<&ReadControl>) -> std::res
             };
             crate::file_access::check_read(text_path).map_err(|e| bad("open", e))?;
             let cancelled = || bad("open", format!("{shown}: {OPEN_CANCELLED}"));
-            let bytes = crate::capped_read::read_capped_with(path, MAX_DRAWING_BYTES, control).map_err(|e| {
-                if control.cancelled() && e.kind() == std::io::ErrorKind::Interrupted { cancelled() } else { bad("open", format!("{shown}: {e}")) }
-            })?;
+            let bytes = if let Some(hooks) = PATH_IO.get() {
+                if control.cancelled() { return Err(cancelled()); }
+                let bytes = (hooks.read)(path, MAX_DRAWING_BYTES)
+                    .map_err(|e| bad("open", format!("{shown}: {e}")))?;
+                if control.cancelled() { return Err(cancelled()); }
+                bytes
+            } else {
+                crate::capped_read::read_capped_with(path, MAX_DRAWING_BYTES, control).map_err(|e| {
+                    if control.cancelled() && e.kind() == std::io::ErrorKind::Interrupted { cancelled() } else { bad("open", format!("{shown}: {e}")) }
+                })?
+            };
             read_bytes_with(&bytes, text_path, Some(text_path.to_string()), given).map_err(|e| if control.cancelled() { cancelled() } else { e })
         });
         match r {
@@ -778,7 +799,16 @@ pub fn on_disk(s: &Session, path: &str) -> crate::disk_stamp::OnDisk {
         if own.is_none() {
             return OnDisk::Same;
         }
-        crate::disk_stamp::compare(std::path::Path::new(path), stamp, MAX_DRAWING_BYTES)
+        if let Some(hooks) = PATH_IO.get() {
+            match (hooks.read)(std::path::Path::new(path), MAX_DRAWING_BYTES) {
+                Ok(bytes) if crate::disk_stamp::DiskStamp::of(&bytes) == stamp => OnDisk::Same,
+                Ok(_) => OnDisk::Changed,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => OnDisk::Same,
+                Err(error) => OnDisk::Unchecked(error.to_string()),
+            }
+        } else {
+            crate::disk_stamp::compare(std::path::Path::new(path), stamp, MAX_DRAWING_BYTES)
+        }
     }
     #[cfg(target_arch = "wasm32")]
     {
@@ -855,14 +885,22 @@ fn store(path: &str, bytes: &[u8]) -> Result<()> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         crate::file_access::check_write(path).map_err(|e| bad("save", e))?;
-        // A file in a folder still to be made has nothing to back up.
-        if is_drawing_file(path) && crate::autosave::isavebak() && crate::atomic_write::missing_folder(std::path::Path::new(path)).is_none() {
-            backup(std::path::Path::new(path))
-                .map_err(|e| bad("save", format!("{path}: the backup copy could not be written ({e}); nothing was saved")))?;
+        if let Some(hooks) = PATH_IO.get() {
+            (hooks.write)(std::path::Path::new(path), bytes)
+                .map_err(|e| bad("save", format!("{path}: {e}")))
+        } else {
+            // Keep the original native backup/atomic-save behavior for non-Windows hosts that
+            // have not installed a path-I/O bridge. Windows CADCraft uses the Python helper above
+            // and intentionally writes the selected path directly.
+            if is_drawing_file(path) && crate::autosave::isavebak()
+                && crate::atomic_write::missing_folder(std::path::Path::new(path)).is_none()
+            {
+                backup(std::path::Path::new(path))
+                    .map_err(|e| bad("save", format!("{path}: the backup copy could not be written ({e}); nothing was saved")))?;
+            }
+            crate::atomic_write::write_atomic_making_folders(std::path::Path::new(path), bytes)
+                .map_err(|e| bad("save", format!("{path}: {e}")))
         }
-        // Exclusively create a fresh temporary file and rename it over `path`, so a planted
-        // `<path>.cadcraft-tmp` symlink cannot redirect the write onto another file (CWE-59).
-        crate::atomic_write::write_atomic_making_folders(std::path::Path::new(path), bytes).map_err(|e| bad("save", format!("{path}: {e}")))
     }
     #[cfg(target_arch = "wasm32")]
     {
